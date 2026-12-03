@@ -350,6 +350,12 @@
     h += "</div>";
     const open = DG.openMistakes(IX, S.events);
     if (open.length) h += '<button class="btn ghost wide" data-act="review">' + tr("fixMistakes", { n: open.length }) + "</button>";
+    const fIds = DG.focusTopics(IX);
+    if (fIds.length) {
+      const stats = DG.topicStats(IX, S.events);
+      h += '<section class="card"><h3>' + tr("focusTitle") + '</h3><p class="muted">' + tr("focusHint") + "</p>" +
+        fIds.map((id) => topicRow(IX.topics[id], stats)).join("") + "</section>";
+    }
     return h;
   }
 
@@ -429,7 +435,8 @@
     const plan = DG.dailyPlan(IX, S.events, S.user.sid, today), wk = DG.weeklyStatus(S.events, today);
     const open = DG.openMistakes(IX, S.events);
     if (kind === "today") {
-      let h = plan.left.length ? say(t("cDailyLeft", { n: plan.left.length, t: topicName(plan.focus) })) + go(t("dailyStart"), "daily") : say(t("cDailyDone")) + go(t("keepGoing"), "extra");
+      const fLabel = DG.focusTopics(IX).length ? say(t("cFocus", { t: L(IX.data.focus.label) })) : "";
+      let h = fLabel + (plan.left.length ? say(t("cDailyLeft", { n: plan.left.length, t: topicName(plan.focus) })) + go(t("dailyStart"), "daily") : say(t("cDailyDone")) + go(t("keepGoing"), "extra"));
       if (wk.due) h += say(t("cWeekly")) + go(t("weeklyStart"), "weekly");
       return h;
     }
@@ -482,6 +489,8 @@
       if (open) {
         const stats = DG.topicStats(IX, r.ev), weak = DG.groups(IX, stats, today).weak.slice(0, 5);
         const miss = DG.answers(r.ev).filter((e) => !e.ok && IX.items[e.q]).reverse().slice(0, 60);
+        const fIds = DG.focusTopics(IX);
+        if (fIds.length) out += "<h3>" + tr("tFocus") + "</h3>" + fIds.map((id) => bar(plain(topicName(id)), stats[id].mastery || 0)).join("");
         if (weak.length) out += "<h3>" + tr("tWeak") + "</h3>" + weak.map((id) => bar(plain(topicName(id)), stats[id].mastery)).join("");
         out += "<h3>" + tr("tMistakes") + "</h3>" + (miss.length ? '<ul class="plain">' + miss.map((e) => mistakeCard(IX.items[e.q], e, true)).join("") + "</ul>" : '<p class="muted">' + tr("tNoMistakes") + "</p>");
       }

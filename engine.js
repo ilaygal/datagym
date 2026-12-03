@@ -173,12 +173,27 @@
     return { weak, review, fresh };
   }
 
-  /* Build a practice set. `basis` decides the focus, so a daily set stays stable all day. */
+  /* Topics the instructor wants practised now (data.focus). Empty list = no focus. */
+  function focusTopics(ix) {
+    const list = (ix.data.focus && ix.data.focus.topics) || [];
+    return list.filter((id) => ix.topics[id] && (ix.byTopic[id] || []).length);
+  }
+  // weakest first, untouched topics next to weak ones, mastered last; ties rotate with the seed
+  function focusOrder(ix, stats, r) {
+    return shuffle(focusTopics(ix), r).map((id) => {
+      const s = stats[id];
+      return { id, p: !s.n ? 0.35 : s.status === "mastered" ? 1.5 : s.acc };
+    }).sort((a, b) => a.p - b.p).map((x) => x.id);
+  }
+
+  /* Build a practice set. `basis` decides the focus, so a daily set stays stable all day.
+     With an instructor focus, about 70% comes from the focus topics and the rest follows
+     the student's normal path through the other topics. */
   function buildSet(ix, basis, seed, today, size) {
     const r = rng(seed);
     const stats = topicStats(ix, basis);
     const hist = history(basis);
-    const g = groups(ix, stats, today);
+    let g = groups(ix, stats, today);
     const chosen = [], used = new Set();
     const take = (tid, n) => {
       for (const it of rankItems(ix, tid, stats, hist, today, r)) {
@@ -187,7 +202,31 @@
         used.add(it.id); chosen.push(it); n--;
       }
     };
-    const nWeak = Math.round(size * 0.6), nReview = Math.round(size * 0.2);
+    const fTopics = focusTopics(ix);
+    let fOrder = [];
+    if (fTopics.length) {
+      const nFocus = Math.round(size * 0.7);
+      const target = () => Math.min(size, nFocus);
+      // due mistakes inside the focus first, then two questions from each of the weakest focus topics
+      Object.keys(hist).filter((q) => ix.items[q] && fTopics.includes(ix.items[q].topic) && !hist[q].lastOk && hist[q].lastDay < today)
+        .sort((a, b) => hist[a].lastT - hist[b].lastT).slice(0, 2)
+        .forEach((q) => { used.add(q); chosen.push(ix.items[q]); });
+      fOrder = focusOrder(ix, stats, r);
+      for (let pass = 0; pass < 3 && chosen.length < target(); pass++) {
+        for (const tid of fOrder) {
+          const before = chosen.length;
+          const room = target() - before;
+          if (room <= 0) break;
+          take(tid, Math.min(2, room));
+          if (chosen.length === before) continue;
+        }
+      }
+      // the normal path continues with the other topics
+      const keep = (id) => !fTopics.includes(id);
+      g = { weak: g.weak.filter(keep), review: g.review.filter(keep), fresh: g.fresh.filter(keep) };
+    }
+    const room = size - chosen.length;
+    const nWeak = Math.round(room * 0.6), nReview = Math.round(room * 0.2);
     const focus = g.weak.slice(0, 2);
     focus.forEach((tid, i) => take(tid, i === 0 ? Math.ceil(nWeak / focus.length) : Math.floor(nWeak / focus.length)));
     // mistakes that are due, from any topic
@@ -205,16 +244,18 @@
     }
     // gentle order: shuffle, then easier questions first
     const ordered = shuffle(chosen, r).sort((a, b) => a.level - b.level);
-    const focusTopic = g.weak[0] || g.fresh[0] || (ordered[0] && ordered[0].topic) || null;
+    const focusTopic = fOrder[0] || g.weak[0] || g.fresh[0] || (ordered[0] && ordered[0].topic) || null;
     return { items: ordered, focus: focusTopic, weak: g.weak, fresh: g.fresh };
   }
 
   function dailyPlan(ix, events, sid, today) {
     const basis = events.filter((e) => e.d < today || e.m === "diag" || e.m === "meta");
     const set = buildSet(ix, basis, sid + "|" + today, today, DAILY_SIZE);
-    const doneIds = new Set(events.filter((e) => e.m === "daily" && e.d === today).map((e) => e.q));
-    set.done = set.items.filter((i) => doneIds.has(i.id)).length;
-    set.left = set.items.filter((i) => !doneIds.has(i.id));
+    const todays = events.filter((e) => e.m === "daily" && e.d === today);
+    const doneIds = new Set(todays.map((e) => e.q));
+    // never ask for more than one day's worth, even if the question bank changed during the day
+    set.left = set.items.filter((i) => !doneIds.has(i.id)).slice(0, Math.max(0, set.items.length - doneIds.size));
+    set.done = set.items.length - set.left.length;
     return set;
   }
   function extraPlan(ix, events, sid, today) {
@@ -307,7 +348,7 @@
 
   const api = {
     DAILY_SIZE, ANSWER_MODES, dayKey, dayDiff, rng, shuffle, index, answers, topicStats, passed, unlocked,
-    diagNext, diagDone, history, buildSet, dailyPlan, extraPlan, topicSet, openMistakes, weeklyStatus,
+    diagNext, diagDone, history, buildSet, focusTopics, dailyPlan, extraPlan, topicSet, openMistakes, weeklyStatus,
     weeklySet, moduleScores, activity, groups, normalizeCode, checkTyped,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
